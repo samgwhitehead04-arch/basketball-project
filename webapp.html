@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Four</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: #eef3fb;
+      color: #172641;
+      font-family: system-ui, sans-serif;
+    }
+    main { width: min(100%, 560px); text-align: center; }
+    h1 { margin: 0; font-size: clamp(2.25rem, 8vw, 4rem); letter-spacing: -.055em; }
+    .instructions { margin: 8px 0 20px; }
+    .players { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
+    .player {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 100px;
+      background: white;
+      font-weight: 650;
+    }
+    .dot { width: 18px; height: 18px; border-radius: 50%; }
+    .red { --ball: #df2941; --seam: #661426; }
+    .black { --ball: #15151b; --seam: #92929e; }
+    #status { margin: 18px 0 12px; font-weight: 700; }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: clamp(3px, 1vw, 8px);
+      border-radius: 20px;
+      padding: clamp(6px, 2vw, 14px);
+      background: #244bd2;
+      box-shadow: 0 6px 0 #183494, 0 14px 25px #17264129;
+    }
+    button { font: inherit; cursor: pointer; }
+    .column {
+      display: grid;
+      gap: clamp(3px, 1vw, 8px);
+      border: 0;
+      border-radius: 10px;
+      padding: 4px;
+      background: transparent;
+    }
+    .column:not(:disabled):hover { background: #ffffff38; }
+    .column:disabled { cursor: default; }
+    button:focus-visible { outline: 3px solid #f8bf29; outline-offset: 2px; }
+    .slot {
+      display: block;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: #e3eaff;
+      box-shadow: inset 0 3px 4px #0004;
+    }
+    .red, .black {
+      background:
+        radial-gradient(circle at 30% 24%, #ffffff45, transparent 48%),
+        linear-gradient(35deg, transparent 48%, var(--seam) 49% 51%, transparent 52%),
+        linear-gradient(125deg, transparent 48%, var(--seam) 49% 51%, transparent 52%),
+        radial-gradient(ellipse at -9% 50%, transparent 40%, var(--seam) 42% 45%, transparent 47%),
+        radial-gradient(ellipse at 109% 50%, transparent 40%, var(--seam) 42% 45%, transparent 47%),
+        var(--ball);
+    }
+    .slot.winner { box-shadow: inset 0 0 0 3px #ffda68; }
+    #restart {
+      margin-top: 24px;
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 20px;
+      color: white;
+      background: #172641;
+      font-weight: 700;
+    }
+    #restart:hover { background: #294267; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Connect Four</h1>
+    <p class="instructions">Pick a column to drop a basketball. Get four in a row to win.</p>
+    <div class="players">
+      <span class="player"><span class="dot red" aria-hidden="true"></span>You (red)</span>
+      <span class="player"><span class="dot black" aria-hidden="true"></span>Computer (black)</span>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="board" role="group" aria-label="Connect Four board"></div>
+    <button id="restart" type="button">New game</button>
+  </main>
+
+  <script>
+    const rows = 6;
+    const columns = 7;
+    const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    const preferredColumns = [3, 2, 4, 1, 5, 0, 6];
+    const board = document.querySelector('#board');
+    const status = document.querySelector('#status');
+    const buttons = [];
+    let grid;
+    let winningCells;
+    let phase;
+    let computerTimer;
+
+    for (let column = 0; column < columns; column++) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'column';
+      for (let row = 0; row < rows; row++) {
+        const slot = document.createElement('span');
+        slot.setAttribute('aria-hidden', 'true');
+        button.append(slot);
+      }
+      button.addEventListener('click', () => takeTurn(column, 'red'));
+      buttons.push(button);
+      board.append(button);
+    }
+
+    function render() {
+      buttons.forEach((button, column) => {
+        const colors = grid.map(row => row[column]);
+        button.disabled = phase === 'over' || Boolean(colors[0]);
+        button.setAttribute('aria-disabled', String(button.disabled || phase === 'black'));
+        button.setAttribute('aria-label', 'Column ' + (column + 1) +
+          ', bottom to top: ' + colors.slice().reverse().map(color => color || 'empty').join(', '));
+        colors.forEach((color, row) => {
+          const slot = button.children[row];
+          slot.className = 'slot';
+          if (color) slot.classList.add(color);
+          if (winningCells.some(([r, c]) => r === row && c === column)) {
+            slot.classList.add('winner');
+          }
+        });
+      });
+    }
+
+    function openRow(column) {
+      for (let row = rows - 1; row >= 0; row--) {
+        if (!grid[row][column]) return row;
+      }
+      return -1;
+    }
+
+    function findLine(row, column, color) {
+      for (const [dr, dc] of directions) {
+        const line = [[row, column]];
+        for (const sign of [-1, 1]) {
+          let r = row + dr * sign;
+          let c = column + dc * sign;
+          while (grid[r]?.[c] === color) {
+            line.push([r, c]);
+            r += dr * sign;
+            c += dc * sign;
+          }
+        }
+        if (line.length >= 4) return line;
+      }
+      return [];
+    }
+
+    function computerColumn() {
+      const available = preferredColumns.filter(column => openRow(column) !== -1);
+      for (const color of ['black', 'red']) {
+        const tacticalMove = available.find(column => findLine(openRow(column), column, color).length);
+        if (tacticalMove !== undefined) return tacticalMove;
+      }
+      return available[0];
+    }
+
+    function takeTurn(column, color) {
+      if (phase !== color) return;
+      const row = openRow(column);
+      if (row < 0) return;
+
+      grid[row][column] = color;
+      winningCells = findLine(row, column, color);
+      if (winningCells.length) {
+        phase = 'over';
+        status.textContent = color === 'red' ? 'You win!' : 'Computer wins!';
+      } else if (grid[0].every(Boolean)) {
+        phase = 'over';
+        status.textContent = 'Draw! The board is full.';
+      } else if (color === 'red') {
+        phase = 'black';
+        status.textContent = 'Computer’s turn…';
+        computerTimer = setTimeout(() => takeTurn(computerColumn(), 'black'), 350);
+      } else {
+        phase = 'red';
+        status.textContent = 'Your turn';
+      }
+      render();
+    }
+
+    function reset() {
+      clearTimeout(computerTimer);
+      grid = Array.from({ length: rows }, () => Array(columns).fill(null));
+      winningCells = [];
+      phase = 'red';
+      status.textContent = 'Your turn';
+      render();
+    }
+
+    document.querySelector('#restart').addEventListener('click', reset);
+    reset();
+  </script>
+</body>
+</html>
